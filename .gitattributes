@@ -1,0 +1,4 @@
+Finetuning/normalized_data/phase1_synth.jsonl filter=lfs diff=lfs merge=lfs -text
+Finetuning/normalized_data/phase2_real.jsonl filter=lfs diff=lfs merge=lfs -text
+Finetuning/finalized_data/train_general.jsonl filter=lfs diff=lfs merge=lfs -text
+*.jsonl filter=lfs diff=lfs merge=lfs -text
