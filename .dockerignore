@@ -1,0 +1,26 @@
+.git
+.gitignore
+.venv
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+
+# Runtime data and host-mounted services
+neo4j_data
+neo4j_import
+neo4j_logs
+neo4j_plugins
+
+# Large local artifacts not needed for the app image
+IFCtoLBD
+full_semantic_dump.txt
+full_semantic_dump_500.txt
+kg_schema_full.txt
+lora_llama31_bim_final
+lora_llama31_bim_final_v2
+
+# Local caches and editor artifacts
+.cache
+.pytest_cache
+.mypy_cache

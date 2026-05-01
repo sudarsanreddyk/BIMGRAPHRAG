@@ -1,0 +1,26 @@
+## Finetuning workspace dependencies
+##
+## Install PyTorch separately for your target platform before using the
+## training or merge scripts here. For example, on ROCm systems:
+##   pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm6.2
+## or the relevant AMD gfx wheel index for your hardware.
+
+# Hugging Face Hub (dataset/model downloads, auth)
+huggingface_hub>=0.20,<1
+
+# Training / adapter stack
+transformers>=4.45,<5
+peft>=0.18,<1
+accelerate>=1.0,<2
+datasets>=2.19,<4
+sentencepiece>=0.1.99,<1
+safetensors>=0.4.3,<1
+tokenizers>=0.19,<1
+python-dotenv>=1.0,<2
+
+# Dataset normalization utilities
+pyarrow>=14,<22
+
+# General utilities
+tqdm>=4.66,<5
+packaging>=23.2,<26

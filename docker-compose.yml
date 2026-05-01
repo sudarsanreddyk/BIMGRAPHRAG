@@ -1,0 +1,330 @@
+# =============================================================================
+# BIMGRAPHRAG – Full Docker Compose
+# =============================================================================
+#   DEFAULT stack  (docker compose up -d):
+#     neo4j          – Graph database (port 7474/7687)
+#     lemonade       – Qwen3-32B via Lemonade ROCm server + speculative decoding (port 13305, Agent2+3)
+#     vllm-cypher   – Fine-tuned Llama3.1-8B Cypher model via vLLM (port 8001, Agent1)
+#     app-lemonade   – Streamlit UI running streamlitapp.py (port 8604)
+#
+#   THESIS evaluation/comparison services  (start as needed):
+#     vllm-baseline  – Meta-Llama-3.1-8B-Instruct baseline for Agent1 A/B comparison (port 8003)
+#     lemonade-judge – Llama-3.3-70B-Instruct judge service for HTN evaluation (port 8002)
+# =============================================================================
+#
+# === DEFAULT startup order (GPU VRAM matters!) =============================
+#   docker compose up -d neo4j vllm-cypher    # vllm-cypher reserves ~25GB VRAM first
+#   docker compose up -d lemonade             # lemonade starts after (depends_on vllm-cypher healthy)
+#   docker compose up -d app-lemonade         # UI last
+#
+# === THESIS evaluation/comparison services =================================
+#   docker compose --profile compare up -d vllm-baseline
+#   docker compose up -d lemonade-judge
+#
+# === HISTORICAL benchmark artifacts =========================================
+#   Old A/B benchmark utilities and result files were archived under archive/.
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
+  neo4j:
+    image: neo4j:5.26.0
+    container_name: bimgraphrag-neo4j
+    ports:
+      - "7474:7474"   # Browser
+      - "7687:7687"   # Bolt
+    environment:
+      NEO4J_AUTH: neo4j/password123
+      NEO4J_PLUGINS: '["n10s"]'
+      NEO4J_server_memory_heap_initial__size: "1G"
+    volumes:
+      - ./neo4j_data:/data
+      - ./neo4j_logs:/logs
+      - ./neo4j_import:/var/lib/neo4j/import
+      - ./neo4j_plugins:/plugins
+    healthcheck:
+      test: ["CMD", "neo4j", "status"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  # ---------------------------------------------------------------------------
+  # vllm-cypher – Fine-tuned Llama-3.1-8B BIM Cypher (FP16 safetensors) via vLLM
+  # Agent1 (llm_graph_extraction) uses this for Cypher query generation
+  # Uses the fine-tuned model directly – no GGUF conversion needed
+  # ---------------------------------------------------------------------------
+  vllm-cypher:
+    image: kyuz0/vllm-therock-gfx1151:latest
+    container_name: bimgraphrag-vllm-cypher
+    restart: unless-stopped
+    ipc: host
+    security_opt:
+      - seccomp=unconfined
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    group_add:
+      - video
+      - render
+    environment:
+      LD_PRELOAD: /opt/rocm/lib/librocm_smi64.so
+      HF_HOME: /root/.cache/huggingface
+    volumes:
+      - ${HOME}/.cache/huggingface:/root/.cache/huggingface
+      - ${HOME}/.cache/vllm:/root/.cache/vllm
+      - type: bind
+        source: ./merged_llama31_bim_cypher
+        target: /models/bim_cypher
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "8001:8001"
+    command:
+      - /bin/sh
+      - -lc
+      - |
+          if [ ! -f /models/bim_cypher/config.json ]; then
+            echo "Missing /models/bim_cypher/config.json." >&2
+            echo "Restore merged_llama31_bim_cypher or mount a valid merged Hugging Face model directory." >&2
+            ls -la /models/bim_cypher >&2 || true
+            exit 1
+          fi
+          exec python3 -m vllm.entrypoints.openai.api_server \
+            --model /models/bim_cypher \
+            --served-model-name bim_cypher \
+            --host 0.0.0.0 \
+            --port 8001 \
+            --gpu-memory-utilization 0.20 \
+            --max-model-len 16384 \
+            --dtype float16 \
+            --trust-remote-code \
+            --enforce-eager
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8001/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
+
+  # ==========================================================================
+  # Lemonade Inference Server – Qwen3-32B with Speculative Decoding (ROCm)
+  # OpenAI-compatible API on port 13305 (mapped from container :8000)
+  # Uses ROCm, flash attention, draft-model decoding, and KV-cache quantization.
+  # To remove entirely: delete lemonade + app-lemonade services and volumes
+  # Docs: https://github.com/lemonade-sdk/lemonade/blob/main/src/cpp/DOCKER_GUIDE.md
+  # ==========================================================================
+  lemonade:
+    image: ghcr.io/lemonade-sdk/lemonade-server:latest
+    container_name: bimgraphrag-lemonade
+    restart: unless-stopped
+    depends_on:
+      vllm-cypher:
+        condition: service_healthy
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    group_add:
+      - video
+      - "992"   # render group (numeric GID – not present in container image)
+    ports:
+      - "13305:8000"
+    volumes:
+      # Persist downloaded models across restarts
+      - lemonade-cache:/root/.cache/huggingface
+      # Persist llama.cpp backend binaries
+      - lemonade-llama:/opt/lemonade/llama
+      # Persist model options and other backend config
+      - lemonade-recipe:/root/.cache/lemonade
+      # Mount host GGUF models so lemonade can use them directly
+      - ${HOME}/models:/models:ro
+    environment:
+      - LEMONADE_LLAMACPP=rocm
+      - LEMONADE_CTX_SIZE=131072
+      - LEMONADE_EXTRA_MODELS_DIR=/models
+    # Auto-load Qwen3-32B with ROCm + speculative decoding (Qwen3-0.6B draft) + flash attention
+    command:
+      - ./lemonade-server
+      - run
+      - extra.Qwen3-32B-Q4_K_M.gguf
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --llamacpp
+      - rocm
+      - --ctx-size
+      - "131072"
+      - --extra-models-dir
+      - /models
+      - --no-tray
+      - --llamacpp-args
+      - "--model-draft /models/Qwen3-0.6B-Q4_K_M.gguf --n-gpu-layers-draft 999 --draft 14 -fa on -t 16 -b 4096 -ub 4096 -ctk q4_0 -ctv q4_0 --parallel 1 --no-mmap --no-warmup --cache-ram 16384 --cache-reuse 128"
+    healthcheck:
+      # Confirm model is loaded and ready for inference
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/api/v1/models | grep -q Qwen3-32B || exit 1"]
+      interval: 30s
+      timeout: 15s
+      retries: 40
+      start_period: 180s
+
+  # ---------------------------------------------------------------------------
+  # App-Lemonade – Streamlit UI for the default current thesis deployment
+  # Points BIMGRAPHRAG_LLAMA_BASE_URL at the active Lemonade reasoning service.
+  # ---------------------------------------------------------------------------
+  app-lemonade:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bimgraphrag-app-lemonade
+    restart: unless-stopped
+    ports:
+      - "8604:8604"
+    environment:
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: password123
+      # Agent2 + Agent3: reasoning via lemonade (Qwen3-32B + speculative decoding)
+      BIMGRAPHRAG_LLAMA_BASE_URL: http://lemonade:8000/api
+      BIMGRAPHRAG_LLAMA_MODEL: extra.Qwen3-32B-Q4_K_M.gguf
+      # Agent1: Cypher generation via vllm-cypher (fine-tuned Llama3.1-8B FP16)
+      BIMGRAPHRAG_CYPHER_VLLM_BASE_URL: http://vllm-cypher:8001
+      BIMGRAPHRAG_CYPHER_VLLM_MODEL: bim_cypher
+      # Judge: HTN evaluation via lemonade-judge (Llama-3.3-70B-Instruct GGUF)
+      # Requires the dedicated judge service plus sufficient UMA memory for the active stack.
+      BIMGRAPHRAG_JUDGE_BASE_URL: http://lemonade-judge:8000/api
+      BIMGRAPHRAG_JUDGE_MODEL: extra.Llama-3.3-70B-Instruct-Q4_K_M.gguf
+      # Baseline model for Fine-Tune Comparison tab (profile: compare)
+      BIMGRAPHRAG_BASELINE_URL: http://vllm-baseline:8003
+      BIMGRAPHRAG_BASELINE_MODEL: baseline
+      BIMGRAPHRAG_DATA_DIR: /app/data
+    volumes:
+      - ${HOME}/.cache/huggingface:/root/.cache/huggingface
+      - ./data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./docker-compose.yml:/app/docker-compose.yml:ro
+    depends_on:
+      neo4j:
+        condition: service_healthy
+      lemonade:
+        condition: service_healthy
+      vllm-cypher:
+        condition: service_healthy
+    command: >-
+      streamlit run streamlitapp.py
+      --server.port 8604
+      --server.address 0.0.0.0
+      --server.headless true
+      --server.enableCORS false
+      --server.enableXsrfProtection false
+      --server.fileWatcherType none
+      --browser.gatherUsageStats false
+
+  # ---------------------------------------------------------------------------
+  # vllm-baseline – Meta-Llama-3.1-8B-Instruct FP16 via vLLM (profile: compare)
+  # Same image + precision as vllm-cypher, but serves the unmodified base model.
+  # Used by the Fine-Tune Comparison tab to A/B test vs the fine-tuned BIM Cypher model.
+  # ~16 GB VRAM — can run alongside vllm-cypher (~25 GB) on the 128 GB iGPU.
+  #   Start: docker compose --profile compare up -d vllm-baseline
+  #   Stop:  docker compose --profile compare stop vllm-baseline
+  # ---------------------------------------------------------------------------
+  vllm-baseline:
+    image: kyuz0/vllm-therock-gfx1151:latest
+    container_name: bimgraphrag-vllm-baseline
+    profiles: [compare]
+    restart: unless-stopped
+    ipc: host
+    security_opt:
+      - seccomp=unconfined
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    group_add:
+      - video
+      - render
+    environment:
+      LD_PRELOAD: /opt/rocm/lib/librocm_smi64.so
+      HF_HOME: /root/.cache/huggingface
+    volumes:
+      - ${HOME}/.cache/huggingface:/root/.cache/huggingface
+      - ${HOME}/.cache/vllm:/root/.cache/vllm
+    ports:
+      - "8003:8003"
+    command: >-
+      python3 -m vllm.entrypoints.openai.api_server
+        --model meta-llama/Meta-Llama-3.1-8B-Instruct
+        --served-model-name baseline
+        --host 0.0.0.0
+        --port 8003
+        --gpu-memory-utilization 0.16
+        --max-model-len 16384
+        --dtype float16
+        --trust-remote-code
+        --enforce-eager
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8003/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 180s
+
+  # ---------------------------------------------------------------------------
+  # lemonade-judge – Llama-3.3-70B-Instruct-Q4_K_M via Lemonade ROCm
+  # Dedicated judge service used for HTN evaluation and validation scoring.
+  # Runs separately from the default online stack and is enabled when needed.
+  #   Prerequisite: extra.Llama-3.3-70B-Instruct-Q4_K_M.gguf in ~/models
+  # ---------------------------------------------------------------------------
+  lemonade-judge:
+    image: ghcr.io/lemonade-sdk/lemonade-server:latest
+    container_name: bimgraphrag-lemonade-judge
+    restart: unless-stopped
+    depends_on:
+      vllm-cypher:
+        condition: service_healthy
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    group_add:
+      - video
+      - "992"   # render group (numeric GID)
+    volumes:
+      - lemonade-judge-cache:/root/.cache/huggingface
+      - lemonade-judge-llama:/opt/lemonade/llama
+      - lemonade-judge-recipe:/root/.cache/lemonade
+      - ${HOME}/models:/models:ro
+    ports:
+      - "8002:8000"
+    environment:
+      - LEMONADE_LLAMACPP=rocm
+    command:
+      - ./lemonade-server
+      - run
+      - extra.Llama-3.3-70B-Instruct-Q4_K_M.gguf
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --llamacpp
+      - rocm
+      - --extra-models-dir
+      - /models
+      - --no-tray
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/api/v1/models | grep -q Llama-3.3 || exit 1"]
+      interval: 30s
+      timeout: 15s
+      retries: 40
+      start_period: 300s
+
+# =============================================================================
+# Named volumes for Lemonade (remove these if removing lemonade service)
+# =============================================================================
+volumes:
+  lemonade-cache:
+    # Judge model volumes (profile: judge)
+  lemonade-judge-cache:
+  lemonade-judge-llama:
+  lemonade-judge-recipe:
+  lemonade-llama:
+  lemonade-recipe:
