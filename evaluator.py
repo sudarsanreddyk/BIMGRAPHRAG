@@ -29,7 +29,7 @@ from pathlib import Path
 _JUDGE_BASE = lambda: os.getenv("BIMGRAPHRAG_JUDGE_BASE_URL", "http://localhost:8002/api")
 _JUDGE_MODEL = lambda: os.getenv("BIMGRAPHRAG_JUDGE_MODEL", "extra.Llama-3.3-70B-Instruct-Q4_K_M.gguf")
 
-DEFAULT_DATASET = Path(os.getenv("BIMGRAPHRAG_DATA_DIR", str(Path(__file__).parent / "data"))) / "smiley_west.xlsx"
+DEFAULT_DATASET = Path(os.getenv("BIMGRAPHRAG_DATA_DIR", str(Path(__file__).parent / "data"))) / "smiley_west_dataset.xlsx"
 
 
 # ---------------------------------------------------------------------------

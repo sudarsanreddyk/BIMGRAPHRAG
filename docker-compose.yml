@@ -52,7 +52,8 @@ services:
   # ---------------------------------------------------------------------------
   # vllm-cypher – Fine-tuned Llama-3.1-8B BIM Cypher (FP16 safetensors) via vLLM
   # Agent1 (llm_graph_extraction) uses this for Cypher query generation
-  # Uses the fine-tuned model directly – no GGUF conversion needed
+  # Auto-downloads from HuggingFace: Sudarsan-996/BIMCYPHER
+  # No local model directory needed – vLLM handles download + cache
   # ---------------------------------------------------------------------------
   vllm-cypher:
     image: kyuz0/vllm-therock-gfx1151:latest
@@ -73,26 +74,14 @@ services:
     volumes:
       - ${HOME}/.cache/huggingface:/root/.cache/huggingface
       - ${HOME}/.cache/vllm:/root/.cache/vllm
-      - type: bind
-        source: ./merged_llama31_bim_cypher
-        target: /models/bim_cypher
-        read_only: true
-        bind:
-          create_host_path: false
     ports:
       - "8001:8001"
     command:
       - /bin/sh
       - -lc
       - |
-          if [ ! -f /models/bim_cypher/config.json ]; then
-            echo "Missing /models/bim_cypher/config.json." >&2
-            echo "Restore merged_llama31_bim_cypher or mount a valid merged Hugging Face model directory." >&2
-            ls -la /models/bim_cypher >&2 || true
-            exit 1
-          fi
           exec python3 -m vllm.entrypoints.openai.api_server \
-            --model /models/bim_cypher \
+            --model Sudarsan-996/BIMCYPHER \
             --served-model-name bim_cypher \
             --host 0.0.0.0 \
             --port 8001 \
@@ -106,7 +95,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 20
-      start_period: 120s
+      start_period: 180s
 
   # ==========================================================================
   # Lemonade Inference Server – Qwen3-32B with Speculative Decoding (ROCm)
