@@ -1,4 +1,4 @@
-﻿# BIMGRAPHRAG
+# BIMGRAPHRAG
 
 > **Automated task planning using BIM knowledge graphs and large language models**
 
@@ -6,15 +6,31 @@
 
 ## Table of Contents
 
-1. [What Is This?](#what-is-this)
-2. [Before You Start — Download the Models](#before-you-start--download-the-models)
-3. [Quick Start (Docker)](#quick-start-docker)
-4. [What You Can Do](#what-you-can-do)
-5. [System Architecture](#system-architecture)
-6. [Local Python Setup (Advanced)](#local-python-setup-advanced)
-7. [Understanding the Pipeline](#understanding-the-pipeline)
-8. [Troubleshooting](#troubleshooting)
-9. [Project Files](#project-files)
+1. [Thesis Report](#thesis-report)
+2. [What Is This?](#what-is-this)
+3. [Before You Start — Download the Models](#before-you-start--download-the-models)
+4. [Quick Start (Docker)](#quick-start-docker)
+5. [What You Can Do](#what-you-can-do)
+6. [System Architecture](#system-architecture)
+7. [Local Python Setup (Advanced)](#local-python-setup-advanced)
+8. [Understanding the Pipeline](#understanding-the-pipeline)
+9. [Troubleshooting](#troubleshooting)
+10. [Project Files](#project-files)
+
+---
+
+## Thesis Report
+
+The full written thesis is available in this repository:
+
+📄 **[MT_Sudarsan_Reddy.pdf](./MT_Sudarsan_Reddy.pdf)**
+
+The report covers:
+- **Background** — BIM, knowledge graphs, LLMs, and robotics ontologies
+- **Methodology** — The BIMGraphRAG pipeline design and multi-agent architecture
+- **Implementation** — System engineering, fine-tuning, and deployment on AMD hardware
+- **Validation** — Benchmark results comparing the fine-tuned model vs. baseline
+- **Conclusion** — Findings, limitations, and future directions
 
 ---
 
